@@ -1,0 +1,130 @@
+using System;
+using System.Collections.Generic;
+
+public class CPHInline
+{
+    private string FormatWinnerForChat(string rawEntry)
+    {
+        string platformSuffix = "";
+        string display = rawEntry;
+
+        if (rawEntry.StartsWith("[YouTube] ", StringComparison.OrdinalIgnoreCase))
+        {
+            platformSuffix = " (yt)";
+            display = rawEntry.Substring("[YouTube] ".Length);
+        }
+        else if (rawEntry.StartsWith("[Twitch] ", StringComparison.OrdinalIgnoreCase))
+        {
+            platformSuffix = " (twt)";
+            display = rawEntry.Substring("[Twitch] ".Length);
+        }
+        else
+        {
+            int bracketEnd = rawEntry.IndexOf("] ");
+            if (bracketEnd >= 0)
+            {
+                display = rawEntry.Substring(bracketEnd + 2);
+            }
+        }
+
+        if (!display.StartsWith("@"))
+        {
+            display = "@" + display;
+        }
+
+        return display + platformSuffix;
+    }
+
+    private string ExtractPlainName(string rawEntry)
+    {
+        int bracketEnd = rawEntry.IndexOf("] ");
+        string display = bracketEnd >= 0 ? rawEntry.Substring(bracketEnd + 2) : rawEntry;
+        display = display.TrimStart('@');
+
+        int tagStart = display.IndexOf(" [");
+        return tagStart >= 0 ? display.Substring(0, tagStart).Trim() : display.Trim();
+    }
+
+    public bool Execute()
+    {
+        var hasPlayedList = CPH.GetGlobalVar<Dictionary<string, DateTime>>("raffleHasPlayed", true);
+        if (hasPlayedList == null)
+        {
+            hasPlayedList = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        }
+
+        var currentWinners = CPH.GetGlobalVar<List<string>>("raffleCurrentWinners", false) ?? new List<string>();
+        string target = args.ContainsKey("input0") ? args["input0"].ToString().Trim() : "";
+
+        // 1. No argument: mark ALL current winners from the most recent !draw / !draw1 / !draw2 / !draw3 / !reroll
+        if (string.IsNullOrEmpty(target))
+        {
+            if (currentWinners.Count == 0)
+            {
+                string emptyMsg = "There are no current winners to mark as played! Run !draw or !reroll first, or use !played [username].";
+                CPH.SendMessage(emptyMsg, true);
+                CPH.SendYouTubeMessage(emptyMsg, true);
+                return false;
+            }
+
+            DateTime nowUtc = DateTime.UtcNow;
+            List<string> addedDisplay = new List<string>();
+
+            for (int i = 0; i < currentWinners.Count; i++)
+            {
+                string winnerKey = currentWinners[i];
+                if (!string.IsNullOrWhiteSpace(winnerKey))
+                {
+                    hasPlayedList[winnerKey] = nowUtc;
+                    addedDisplay.Add(FormatWinnerForChat(winnerKey));
+                }
+            }
+
+            CPH.SetGlobalVar("raffleHasPlayed", hasPlayedList, true);
+
+            string bulkMsg = $"✅ Added {addedDisplay.Count} winner(s) to the 24-hour cooldown list: {string.Join(", ", addedDisplay)}";
+            CPH.SendMessage(bulkMsg, true);
+            CPH.SendYouTubeMessage(bulkMsg, true);
+            return true;
+        }
+
+        // 2. Single target: allow !played 1 or !played [username]
+        string cleanTarget = target.TrimStart('@');
+        string resolvedKey = "";
+
+        int slotNumber;
+        if (int.TryParse(cleanTarget, out slotNumber) && slotNumber >= 1 && slotNumber <= currentWinners.Count)
+        {
+            resolvedKey = currentWinners[slotNumber - 1];
+        }
+        else
+        {
+            for (int i = 0; i < currentWinners.Count; i++)
+            {
+                string w = currentWinners[i];
+                string plainName = ExtractPlainName(w);
+                if (plainName.Equals(cleanTarget, StringComparison.OrdinalIgnoreCase) ||
+                    w.Equals(cleanTarget, StringComparison.OrdinalIgnoreCase))
+                {
+                    resolvedKey = w;
+                    break;
+                }
+            }
+        }
+
+        if (string.IsNullOrEmpty(resolvedKey))
+        {
+            string raw = args.ContainsKey("rawInput") ? args["rawInput"].ToString().Trim() : "";
+            resolvedKey = !string.IsNullOrEmpty(raw) ? raw.TrimStart('@') : cleanTarget;
+        }
+
+        hasPlayedList[resolvedKey] = DateTime.UtcNow;
+        CPH.SetGlobalVar("raffleHasPlayed", hasPlayedList, true);
+
+        string confirmMsg = $"✅ Added {FormatWinnerForChat(resolvedKey)} to the 24-hour cooldown list!";
+        CPH.SendMessage(confirmMsg, true);
+        CPH.SendYouTubeMessage(confirmMsg, true);
+
+        return true;
+    }
+}
