@@ -1,0 +1,67 @@
+using System;
+using System.Collections.Generic;
+
+public class CPHInline
+{
+    public bool Execute()
+    {
+        var hasPlayedList = CPH.GetGlobalVar<Dictionary<string, DateTime>>("raffleHasPlayed", true);
+
+        if (hasPlayedList == null || hasPlayedList.Count == 0)
+        {
+            string emptyMsg = "The 24-hour player cooldown list is already empty!";
+            CPH.SendMessage(emptyMsg, true);
+            CPH.SendYouTubeMessage(emptyMsg, true);
+            return false;
+        }
+
+        string target = args.ContainsKey("input0") ? args["input0"].ToString().Trim() : "";
+
+        // 1. If a specific username is given (e.g., !clearcooldowns Alice), remove only that player
+        if (!string.IsNullOrEmpty(target))
+        {
+            string cleanTarget = target.TrimStart('@');
+            List<string> matchingKeys = new List<string>();
+
+            foreach (string k in hasPlayedList.Keys)
+            {
+                int bracketEnd = k.IndexOf("] ");
+                string plainName = bracketEnd >= 0 ? k.Substring(bracketEnd + 2) : k;
+                if (plainName.Equals(cleanTarget, StringComparison.OrdinalIgnoreCase) ||
+                    k.Equals(cleanTarget, StringComparison.OrdinalIgnoreCase))
+                {
+                    matchingKeys.Add(k);
+                }
+            }
+
+            if (matchingKeys.Count == 0)
+            {
+                string notFoundMsg = $"Could not find '{target}' on the 24-hour cooldown list.";
+                CPH.SendMessage(notFoundMsg, true);
+                CPH.SendYouTubeMessage(notFoundMsg, true);
+                return false;
+            }
+
+            foreach (string key in matchingKeys)
+            {
+                hasPlayedList.Remove(key);
+            }
+
+            CPH.SetGlobalVar("raffleHasPlayed", hasPlayedList, true);
+            string singleMsg = $"🧹 Removed {string.Join(", ", matchingKeys)} from the 24-hour cooldown list!";
+            CPH.SendMessage(singleMsg, true);
+            CPH.SendYouTubeMessage(singleMsg, true);
+            return true;
+        }
+
+        // 2. Otherwise, wipe the entire 24-hour cooldown list
+        int clearedCount = hasPlayedList.Count;
+        CPH.UnsetGlobalVar("raffleHasPlayed", true);
+
+        string clearAllMsg = $"🧹 Cleared all {clearedCount} player(s) from the 24-hour cooldown list!";
+        CPH.SendMessage(clearAllMsg, true);
+        CPH.SendYouTubeMessage(clearAllMsg, true);
+
+        return true;
+    }
+}
