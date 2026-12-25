@@ -1,0 +1,225 @@
+using System;
+using System.Collections.Generic;
+
+public class CPHInline
+{
+    private static readonly Random Rng = new Random();
+
+    // Turns "[Twitch] @Alice [ProTag]" -> "@Alice [ProTag] (twt)"
+    // Turns "[YouTube] @Bob [ProTag]" -> "@Bob [ProTag] (yt)"
+    private string FormatWinnerForChat(string rawEntry)
+    {
+        string platformSuffix = "";
+        string display = rawEntry;
+
+        if (rawEntry.StartsWith("[YouTube] ", StringComparison.OrdinalIgnoreCase))
+        {
+            platformSuffix = " (yt)";
+            display = rawEntry.Substring("[YouTube] ".Length);
+        }
+        else if (rawEntry.StartsWith("[Twitch] ", StringComparison.OrdinalIgnoreCase))
+        {
+            platformSuffix = " (twt)";
+            display = rawEntry.Substring("[Twitch] ".Length);
+        }
+        else
+        {
+            int bracketEnd = rawEntry.IndexOf("] ");
+            if (bracketEnd >= 0)
+            {
+                display = rawEntry.Substring(bracketEnd + 2);
+            }
+        }
+
+        if (!display.StartsWith("@"))
+        {
+            display = "@" + display;
+        }
+
+        return display + platformSuffix;
+    }
+
+    // Extracts plain username (without @, [gamer tag], or (yt)/(twt)) for !reroll matching
+    private string ExtractPlainName(string rawEntry)
+    {
+        int bracketEnd = rawEntry.IndexOf("] ");
+        string display = bracketEnd >= 0 ? rawEntry.Substring(bracketEnd + 2) : rawEntry;
+        display = display.TrimStart('@');
+
+        int tagStart = display.IndexOf(" [");
+        return tagStart >= 0 ? display.Substring(0, tagStart).Trim() : display.Trim();
+    }
+
+    public bool Execute()
+    {
+        var rawPool = CPH.GetGlobalVar<List<string>>("rafflePool", false);
+        if (rawPool == null || rawPool.Count == 0)
+        {
+            CPH.SendMessage("The raffle pool is currently empty!", true);
+            CPH.SendYouTubeMessage("The raffle pool is currently empty!", true);
+            return false;
+        }
+
+        List<string> pool = new List<string>();
+        Dictionary<string, bool> seen = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < rawPool.Count; i++)
+        {
+            string entry = rawPool[i];
+            if (!string.IsNullOrWhiteSpace(entry) && !seen.ContainsKey(entry))
+            {
+                seen[entry] = true;
+                pool.Add(entry);
+            }
+        }
+
+        if (pool.Count == 0)
+        {
+            CPH.SendMessage("The raffle pool is currently empty!", true);
+            CPH.SendYouTubeMessage("The raffle pool is currently empty!", true);
+            return false;
+        }
+
+        string cmd = args.ContainsKey("command") ? args["command"].ToString().Trim().ToLower() : "!draw3";
+        if (string.IsNullOrEmpty(cmd)) cmd = "!draw3";
+
+        List<string> currentWinners = CPH.GetGlobalVar<List<string>>("raffleCurrentWinners", false);
+        if (currentWinners == null) currentWinners = new List<string>();
+
+        if (cmd == "!reroll")
+        {
+            if (currentWinners.Count == 0)
+            {
+                string emptyWinners = "There are no active winners to reroll! Run !draw3 or !draw [number] first.";
+                CPH.SendMessage(emptyWinners, true);
+                CPH.SendYouTubeMessage(emptyWinners, true);
+                return false;
+            }
+
+            string target = args.ContainsKey("input0") ? args["input0"].ToString().Trim() : "";
+            if (string.IsNullOrEmpty(target))
+            {
+                string usage = $"Usage: !reroll [1-{currentWinners.Count}] or !reroll [username]";
+                CPH.SendMessage(usage, true);
+                CPH.SendYouTubeMessage(usage, true);
+                return false;
+            }
+
+            int targetIndex = -1;
+            int slotNumber;
+            if (int.TryParse(target, out slotNumber))
+            {
+                if (slotNumber < 1 || slotNumber > currentWinners.Count)
+                {
+                    CPH.SendMessage($"Invalid placement #{slotNumber}. Choose between 1 and {currentWinners.Count}.", true);
+                    return false;
+                }
+                targetIndex = slotNumber - 1;
+            }
+            else
+            {
+                string cleanTarget = target.TrimStart('@');
+                for (int i = 0; i < currentWinners.Count; i++)
+                {
+                    string w = currentWinners[i];
+                    string plainName = ExtractPlainName(w);
+                    if (plainName.Equals(cleanTarget, StringComparison.OrdinalIgnoreCase) ||
+                        w.Equals(cleanTarget, StringComparison.OrdinalIgnoreCase))
+                    {
+                        targetIndex = i;
+                        break;
+                    }
+                }
+
+                if (targetIndex == -1)
+                {
+                    CPH.SendMessage($"Could not find '{target}' in the current winners list.", true);
+                    return false;
+                }
+            }
+
+            int replacementIdx = Rng.Next(pool.Count);
+            string oldWinner = FormatWinnerForChat(currentWinners[targetIndex]);
+            string replacement = pool[replacementIdx];
+
+            pool.RemoveAt(replacementIdx);
+            currentWinners[targetIndex] = replacement;
+
+            CPH.SetGlobalVar("rafflePool", pool, false);
+            CPH.SetGlobalVar("raffleCurrentWinners", currentWinners, false);
+
+            List<string> rosterParts = new List<string>();
+            for (int i = 0; i < currentWinners.Count; i++)
+            {
+                rosterParts.Add(FormatWinnerForChat(currentWinners[i]));
+            }
+
+            string rerollMsg = $"🔄 Replaced {oldWinner} with {FormatWinnerForChat(replacement)}! Our {currentWinners.Count} Winners: {string.Join(", ", rosterParts)}";
+            CPH.SendMessage(rerollMsg, true);
+            CPH.SendYouTubeMessage(rerollMsg, true);
+            return true;
+        }
+
+        int requestedDraws = 3;
+        int maxLobbySize = 3;
+
+        if (cmd == "!draw")
+        {
+            int customCount;
+            if (args.ContainsKey("input0") && int.TryParse(args["input0"].ToString(), out customCount) && customCount > 0)
+            {
+                requestedDraws = customCount;
+                maxLobbySize = customCount;
+                currentWinners = new List<string>();
+            }
+            else
+            {
+                string usage = "Usage: !draw [number] (e.g., !draw 5)";
+                CPH.SendMessage(usage, true);
+                CPH.SendYouTubeMessage(usage, true);
+                return false;
+            }
+        }
+        else if (cmd == "!draw1")
+        {
+            requestedDraws = 1;
+            maxLobbySize = Math.Max(3, currentWinners.Count);
+        }
+        else if (cmd == "!draw2")
+        {
+            requestedDraws = 2;
+            maxLobbySize = Math.Max(3, currentWinners.Count);
+        }
+        else if (cmd == "!draw3")
+        {
+            requestedDraws = 3;
+            maxLobbySize = 3;
+            currentWinners = new List<string>();
+        }
+
+        int drawCount = Math.Min(requestedDraws, pool.Count);
+        List<string> newlyPickedFormatted = new List<string>();
+
+        for (int i = 0; i < drawCount; i++)
+        {
+            int index = Rng.Next(pool.Count);
+            string selectedWinner = pool[index];
+            newlyPickedFormatted.Add(FormatWinnerForChat(selectedWinner));
+            currentWinners.Add(selectedWinner);
+            pool.RemoveAt(index);
+        }
+
+        while (currentWinners.Count > maxLobbySize)
+        {
+            currentWinners.RemoveAt(0);
+        }
+
+        CPH.SetGlobalVar("rafflePool", pool, false);
+        CPH.SetGlobalVar("raffleCurrentWinners", currentWinners, false);
+
+        string winnerLabel = newlyPickedFormatted.Count == 1 ? "Winner" : "Winners";
+        string announceMsg = $"Our {newlyPickedFormatted.Count} {winnerLabel}: {string.Join(", ", newlyPickedFormatted)}";
+        CPH.SendMessage(announceMsg, true);
+        CPH.SendYouTubeMessage(announceMsg, true);
+        return true;
+    }
+}
