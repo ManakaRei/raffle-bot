@@ -1,0 +1,63 @@
+using System;
+using System.Threading.Tasks;
+
+public class CPHInline
+{
+    public bool Execute()
+    {
+        string cmd = args.ContainsKey("command") ? args["command"].ToString().ToLower() : "";
+
+        if (cmd == "!openraffle")
+        {
+            // Default to 30 seconds unless a valid positive number is provided (e.g., !openraffle 60)
+            int durationSeconds = 30;
+            if (args.ContainsKey("input0") && int.TryParse(args["input0"].ToString(), out int customSeconds) && customSeconds > 0)
+            {
+                durationSeconds = customSeconds;
+            }
+
+            // Generate a unique ID for this raffle session so overlapping timers don't interfere
+            string sessionId = Guid.NewGuid().ToString();
+
+            // Wipe the old raffle pool and temporary winners list for a brand new raffle
+            CPH.UnsetGlobalVar("rafflePool", false);
+            CPH.UnsetGlobalVar("raffleCurrentWinners", false);
+            CPH.SetGlobalVar("raffleOpen", true, false);
+            CPH.SetGlobalVar("raffleSessionId", sessionId, false);
+
+            string openMsg = $"🎟️ A NEW raffle is now OPEN for {durationSeconds} seconds! Type !enter [gamer tag] to join!";
+            CPH.SendMessage(openMsg, true);
+            CPH.SendYouTubeMessage(openMsg, true);
+
+            // Run the auto-close countdown in the background without blocking Streamer.bot
+            Task.Run(async () =>
+            {
+                await Task.Delay(durationSeconds * 1000);
+
+                // Only close if this exact raffle session is still active and open
+                bool isStillOpen = CPH.GetGlobalVar<bool>("raffleOpen", false);
+                string activeSession = CPH.GetGlobalVar<string>("raffleSessionId", false);
+
+                if (isStillOpen && activeSession == sessionId)
+                {
+                    CPH.SetGlobalVar("raffleOpen", false, false);
+                    string closeMsg = "🔒 Time's up! The raffle is now CLOSED! Drawing winners soon...";
+                    CPH.SendMessage(closeMsg, true);
+                    CPH.SendYouTubeMessage(closeMsg, true);
+                }
+            });
+        }
+        else if (cmd == "!closeraffle")
+        {
+            // Manual emergency close still works anytime
+            CPH.SetGlobalVar("raffleOpen", false, false);
+            CPH.UnsetGlobalVar("raffleSessionId", false);
+
+            string closeMsg = "🔒 The raffle has been manually CLOSED! Drawing winners soon...";
+            CPH.SendMessage(closeMsg, true);
+            CPH.SendYouTubeMessage(closeMsg, true);
+        }
+
+        return true;
+    }
+}
