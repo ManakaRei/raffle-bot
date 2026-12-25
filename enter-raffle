@@ -1,0 +1,121 @@
+using System;
+using System.Collections.Generic;
+
+public class CPHInline
+{
+    private static readonly object PoolLock = new object();
+
+    public bool Execute()
+    {
+        bool isOpen = CPH.GetGlobalVar<bool>("raffleOpen", false);
+        if (!isOpen)
+        {
+            return false;
+        }
+
+        string userName = args.ContainsKey("userName") ? args["userName"].ToString().Trim() : "";
+        if (string.IsNullOrEmpty(userName) && args.ContainsKey("user"))
+        {
+            userName = args["user"].ToString().Trim();
+        }
+        if (string.IsNullOrEmpty(userName))
+        {
+            return false;
+        }
+
+        // Capture the gamer tag from rawInput (supports spaces) or input0
+        string gamerTag = "";
+        if (args.ContainsKey("rawInput") && args["rawInput"] != null)
+        {
+            gamerTag = args["rawInput"].ToString().Trim();
+        }
+        else if (args.ContainsKey("input0") && args["input0"] != null)
+        {
+            gamerTag = args["input0"].ToString().Trim();
+        }
+
+        if (string.IsNullOrEmpty(gamerTag))
+        {
+            string usageMsg = $"@{userName}, please include your gamer tag! Example: !enter YourGamerTag";
+            CPH.SendMessage(usageMsg, true);
+            CPH.SendYouTubeMessage(usageMsg, true);
+            return false;
+        }
+
+        string source = "";
+        if (args.ContainsKey("commandSource") && args["commandSource"] != null)
+        {
+            source = args["commandSource"].ToString();
+        }
+        else if (args.ContainsKey("platform") && args["platform"] != null)
+        {
+            source = args["platform"].ToString();
+        }
+        else if (args.ContainsKey("userType") && args["userType"] != null)
+        {
+            source = args["userType"].ToString();
+        }
+
+        string platformTag = "Chat";
+        if (source.IndexOf("youtube", StringComparison.OrdinalIgnoreCase) >= 0)
+        {
+            platformTag = "YouTube";
+        }
+        else if (source.IndexOf("twitch", StringComparison.OrdinalIgnoreCase) >= 0)
+        {
+            platformTag = "Twitch";
+        }
+
+        // Base key used for cooldown/duplicate checks (matches platform + username regardless of gamer tag)
+        string baseUserKey = $"[{platformTag}] {userName}";
+        string formattedEntry = $"[{platformTag}] @{userName} [{gamerTag}]";
+
+        // 24-hour cooldown check
+        var hasPlayedList = CPH.GetGlobalVar<Dictionary<string, DateTime>>("raffleHasPlayed", true);
+        if (hasPlayedList != null)
+        {
+            foreach (var kvp in hasPlayedList)
+            {
+                if (kvp.Key.Equals(baseUserKey, StringComparison.OrdinalIgnoreCase) ||
+                    kvp.Key.Equals(userName, StringComparison.OrdinalIgnoreCase) ||
+                    kvp.Key.StartsWith($"[{platformTag}] @{userName} ", StringComparison.OrdinalIgnoreCase))
+                {
+                    if ((DateTime.UtcNow - kvp.Value).TotalHours < 24)
+                    {
+                        string cooldownMsg = $"@{userName}, you are on the 24-hour raffle cooldown.";
+                        CPH.SendMessage(cooldownMsg, true);
+                        CPH.SendYouTubeMessage(cooldownMsg, true);
+                        return false;
+                    }
+                }
+            }
+        }
+
+        lock (PoolLock)
+        {
+            List<string> pool = CPH.GetGlobalVar<List<string>>("rafflePool", false);
+            if (pool == null)
+            {
+                pool = new List<string>();
+            }
+
+            string duplicatePrefix = $"[{platformTag}] @{userName} ";
+            for (int i = 0; i < pool.Count; i++)
+            {
+                if (pool[i].StartsWith(duplicatePrefix, StringComparison.OrdinalIgnoreCase) ||
+                    pool[i].Equals(baseUserKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    // Update their gamer tag if they re-entered with a typo fix
+                    pool[i] = formattedEntry;
+                    CPH.SetGlobalVar("rafflePool", pool, false);
+                    return true;
+                }
+            }
+
+            pool.Add(formattedEntry);
+            CPH.SetGlobalVar("rafflePool", pool, false);
+        }
+
+        return true;
+    }
+}
