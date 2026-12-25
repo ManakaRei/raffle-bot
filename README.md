@@ -1,6 +1,6 @@
 # Read Me
 
-These are C# scripts that can be implemented in streamerbot commands for a Raffle System.
+These are C# scripts that can be implemented in streamerbot commands for a Raffle System. Allows smooth integration for twitch/youtube dual streaming as well!
 
 ## Commands
 
